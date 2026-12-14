@@ -1,6 +1,6 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { assertWithin, projectRoot, readConfinedFile } from "./scope.js";
+import { assertWithin, isWithin, projectRoot, readConfinedFile } from "./scope.js";
 
 const PRODUCT_NAMES = ["PRODUCT.md", "Product.md", "product.md"];
 const DESIGN_NAMES = ["DESIGN.md", "Design.md", "design.md"];
@@ -8,7 +8,7 @@ export interface ProjectContext {
   hasProduct: boolean; product: string | null; productPath: string | null;
   hasDesign: boolean; design: string | null; designPath: string | null;
   contextDir: string; register: "brand" | "product" | null;
-  /** Design tooling found at the project root, each with the action it implies. */
+  /** Design tooling found in the project, each with the action it implies. */
   integrations: Integration[];
 }
 
@@ -23,11 +23,81 @@ const INTEGRATION_PROBES: ReadonlyArray<{ id: string; paths: readonly string[]; 
   { id: "playwright", paths: ["playwright.config.ts", "playwright.config.js", "playwright.config.mjs"], hint: "Playwright configured: verify_rendered can load local pages in a real browser." },
 ];
 
+const WORKSPACE_PARENTS = ["apps", "packages"] as const;
+const MAX_WORKSPACE_DIRS = 24;
+const PACKAGE_INTEGRATIONS: ReadonlyArray<{ id: string; packages: readonly string[]; hint: string }> = [
+  { id: "tailwind", packages: ["tailwindcss", "@tailwindcss/postcss", "@tailwindcss/vite"], hint: "Tailwind CSS declared: use its configured theme tokens, not ad-hoc values." },
+  { id: "storybook", packages: ["storybook", "@storybook/react", "@storybook/nextjs"], hint: "Storybook present: reuse documented components and verify changes in their stories." },
+  { id: "playwright", packages: ["playwright", "@playwright/test", "playwright-core"], hint: "Playwright declared: check browser availability before rendered verification." },
+];
+
+function localPath(root: string, path: string): string | null {
+  try {
+    const real = realpathSync(path);
+    return isWithin(root, real) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+function probeDirs(root: string): string[] {
+  const dirs = new Set([root]);
+  for (const parent of WORKSPACE_PARENTS) {
+    const base = localPath(root, join(root, parent));
+    if (!base) continue;
+    try {
+      const entries = readdirSync(base, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && !entry.name.startsWith("."))
+        .map(entry => entry.name).sort();
+      for (const name of entries) {
+        if (dirs.size > MAX_WORKSPACE_DIRS) break;
+        const dir = localPath(root, join(base, name));
+        if (dir) dirs.add(dir);
+      }
+    } catch {
+      // Integration hints are optional, including on partly readable workspaces.
+    }
+  }
+  return [...dirs];
+}
+
+function packageDeps(root: string, dir: string): Set<string> {
+  const deps = new Set<string>();
+  try {
+    const source = readConfinedFile(root, join(dir, "package.json"), CONTEXT_MAX_BYTES, "CONTEXT_INVALID");
+    if (!source) return deps;
+    const manifest = JSON.parse(source);
+    for (const group of [manifest?.dependencies, manifest?.devDependencies]) {
+      if (group && typeof group === "object" && !Array.isArray(group)) {
+        for (const name of Object.keys(group)) deps.add(name);
+      }
+    }
+  } catch {
+    // Invalid or inaccessible manifests cannot supply integration hints.
+  }
+  return deps;
+}
+
 function detectIntegrations(root: string): Integration[] {
-  return INTEGRATION_PROBES.flatMap(({ id, paths, hint }) => {
-    const path = paths.find((candidate) => existsSync(join(root, candidate)));
-    return path ? [{ id, path, hint }] : [];
-  });
+  const dirs = probeDirs(root);
+  const found = new Map<string, Integration>();
+  // An explicit config in a workspace is stronger evidence than a root dependency.
+  for (const dir of dirs) {
+    for (const { id, paths, hint } of INTEGRATION_PROBES) {
+      if (found.has(id)) continue;
+      const hit = paths.find(candidate => localPath(root, join(dir, candidate)));
+      if (hit) found.set(id, { id, path: toPosix(relative(root, join(dir, hit))), hint });
+    }
+  }
+  for (const dir of dirs) {
+    const deps = packageDeps(root, dir);
+    for (const { id, packages, hint } of PACKAGE_INTEGRATIONS) {
+      if (!found.has(id) && packages.some(pkg => deps.has(pkg))) {
+        found.set(id, { id, path: toPosix(relative(root, join(dir, "package.json"))), hint });
+      }
+    }
+  }
+  return [...found.values()];
 }
 
 const CONTEXT_MAX_BYTES = 1024 * 1024;

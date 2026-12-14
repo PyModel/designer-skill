@@ -63,6 +63,23 @@ try {
   const tools = (await client.listTools()).tools.map((t) => t.name);
   assert.equal(tools.length, 18, `expected 18 tools, got ${tools.length}: ${tools.join(', ')}`);
 
+  const paired = new Client({ name: 'paired-smoke', version: '0.0.0' });
+  try {
+    await paired.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: [join(installed, pkg.bin['designer-skill-mcp']), '--root', project, '--no-update-notifier'],
+      env: { NIBLET_DISABLED: '1' },
+      cwd: app,
+      stderr: 'inherit',
+    }));
+    const catalogue = new Set(['find_ui_references', 'find_ui_materials', 'get_design_reference', 'get_ui_component']);
+    const remaining = (await paired.listTools()).tools.map(tool => tool.name);
+    assert.equal(remaining.length, 14);
+    assert.deepEqual(remaining.sort(), tools.filter(name => !catalogue.has(name)).sort());
+  } finally {
+    await paired.close();
+  }
+
   const gate = await client.callTool({ name: 'review_and_gate', arguments: { cwd: project, target: '.' } });
   assert.notEqual(gate.isError, true, JSON.stringify(gate.content));
   assert.equal(gate.structuredContent.schemaVersion, 4);

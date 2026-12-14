@@ -65,7 +65,7 @@ To turn it on: Sign up at [niblet.pymodel.com](https://niblet.pymodel.com), crea
 | State | What a catalogue tool answers |
 |---|---|
 | No `NIBLET_TOKEN` | Setup guidance (the sign-up steps above); nothing is sent |
-| `NIBLET_DISABLED=1` | "Disabled"; nothing is sent, even with a key |
+| `NIBLET_DISABLED=1` | All four catalogue tools are omitted at startup. The other 14 tools stay available. |
 | `NIBLET_TOKEN` is not a `niblet_at_` key | Guidance; the value is never sent |
 | Key rejected (401/403) | Guidance to create a fresh key; not retried |
 | Network error, timeout, 429, 502–504 | Retried (3 tries, 15 s each); then "unavailable", and the catalogue is skipped for 60 s |
@@ -81,7 +81,7 @@ None of these is a tool error, and no other tool depends on the catalogue: the a
 | `DESIGNER_SKILL_SCAN_TIMEOUT_MS` | Per-scan deadline in ms (default 60000) |
 | `DESIGNER_SKILL_HTTP_TOKEN` | Bearer token required on every HTTP request when set |
 | `NIBLET_TOKEN` | Niblet account key; enables the catalogue tools |
-| `NIBLET_DISABLED` | `1` turns the catalogue off |
+| `NIBLET_DISABLED` | Set to `1` and restart when using a separate Niblet server to avoid duplicate tools |
 | `NIBLET_API_ORIGIN` | Catalogue origin override (https, bare origin; default `https://niblet-api.pymodel.com`) |
 | `NO_UPDATE_NOTIFIER` | `1` skips update checks |
 
