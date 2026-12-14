@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { pathToFileURL } from "node:url";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer, SERVER_INSTRUCTIONS, type ServerOptions } from "../src/server.js";
@@ -104,6 +104,7 @@ describe("MCP contract", () => {
   it("enforces the discovered Niblet argument bounds on find_ui_references", async () => {
     const client = await connect();
     const call = (args: Record<string, unknown>) => client.callTool({ name: "find_ui_references", arguments: args });
+    expect((await call({ selectedIds: ["screen"] })).isError).toBe(true);
     expect((await call({ query: "a" })).isError).not.toBe(true);            // contract floor: 1 character
     expect((await call({ query: "x".repeat(240) })).isError).not.toBe(true); // contract ceiling: 240
     expect((await call({ query: "x".repeat(241) })).isError).toBe(true);
@@ -245,5 +246,54 @@ describe("ux-designer and niblet catalogue integration", () => {
     const result = await client.callTool({ name: "find_ui_references", arguments: { query: "pricing page" } });
     expect(result.isError).not.toBe(true);
     expect(textOf(result).toLowerCase()).toContain("niblet");
+  });
+  it("omits the four Niblet proxy tools when NIBLET_DISABLED is set, preventing tool-name collisions", async () => {
+    const saved = process.env.NIBLET_DISABLED;
+    process.env.NIBLET_DISABLED = "1";
+    cleanup.push(() => { if (saved === undefined) delete process.env.NIBLET_DISABLED; else process.env.NIBLET_DISABLED = saved; });
+    const names = (await (await connect()).listTools()).tools.map((t) => t.name);
+    expect(names).toHaveLength(14);
+    expect(names).toEqual(expect.arrayContaining(["get_preflight_brief", "dispatch_intent", "review_and_gate"]));
+    for (const tool of ["find_ui_references", "get_design_reference", "find_ui_materials", "get_ui_component"]) {
+      expect(names).not.toContain(tool);
+    }
+  });
+  it("detects workspace tooling in monorepo sub-apps during load_project_context", async () => {
+    const cwd = workspace();
+    mkdirSync(join(cwd, "apps/web"), { recursive: true });
+    writeFileSync(join(cwd, "apps/web/package.json"), JSON.stringify({ devDependencies: { tailwindcss: "^4", "@playwright/test": "^1" } }));
+    const res = await (await connect()).callTool({ name: "load_project_context", arguments: { cwd } });
+    const structured = res.structuredContent as { integrations: Array<{ id: string; path: string }> };
+    expect(structured.integrations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "tailwind", path: "apps/web/package.json" }),
+      expect.objectContaining({ id: "playwright", path: "apps/web/package.json" }),
+    ]));
+  });
+
+  it("ignores external and oversized manifests and prefers explicit workspace config", async () => {
+    const cwd = workspace();
+    const external = workspace();
+    const web = join(cwd, "apps", "web");
+    mkdirSync(web, { recursive: true });
+    writeFileSync(join(external, "package.json"), JSON.stringify({ dependencies: { storybook: "*" } }));
+    symlinkSync(join(external, "package.json"), join(web, "package.json"), "file");
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { tailwindcss: "*" } }));
+    writeFileSync(join(web, "tailwind.config.ts"), "");
+    mkdirSync(join(cwd, "packages", "docs"), { recursive: true });
+    writeFileSync(join(cwd, "packages", "docs", "package.json"), JSON.stringify({
+      dependencies: { playwright: "*" }, description: "x".repeat(1024 * 1024),
+    }));
+    const res = await (await connect()).callTool({ name: "load_project_context", arguments: { cwd } });
+    expect((res.structuredContent as { integrations: unknown[] }).integrations).toEqual([
+      expect.objectContaining({ id: "tailwind", path: "apps/web/tailwind.config.ts" }),
+    ]);
+  });
+
+  it.each([
+    ["Improve pricing page navigation", "ux/05-information-architecture"],
+    ["Rewrite the docs landing page", "ux/09-ux-writing"],
+    ["Polish the empty state", "ux/16-onboarding"],
+  ])("routes %s to the relevant UX chapter", (request, reference) => {
+    expect(dispatchIntent(request).recommendedReads).toContain(reference);
   });
 });

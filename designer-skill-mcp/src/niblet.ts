@@ -65,16 +65,21 @@ function endpoint(): { ok: true; url: URL } | { ok: false; message: string } {
 
 type Readiness = { ready: true; key: string; url: URL } | { ready: false; answer: CatalogueAnswer };
 
+/** Whether the built-in Niblet proxy is explicitly disabled (e.g. when paired with the dedicated hosted Niblet MCP). */
+export function nibletDisabled(): boolean {
+  return /^(?:1|true|yes|on)$/i.test(process.env.NIBLET_DISABLED?.trim() ?? "");
+}
+
 /** Why the catalogue can or cannot be called right now, before anything is sent. */
 function readiness(): Readiness {
-  if (/^(?:1|true|yes|on)$/i.test(process.env.NIBLET_DISABLED?.trim() ?? "")) {
+  if (nibletDisabled()) {
     return { ready: false, answer: guidance("disabled", "Niblet catalogue is disabled (NIBLET_DISABLED) — nothing was sent.") };
   }
   const key = process.env.NIBLET_TOKEN?.trim();
   if (!key) {
     return { ready: false, answer: guidance("not-configured",
       "Niblet catalogue not configured — nothing was sent.",
-      `For real-screen references, licensed fonts and icons, and component source: sign up at https://${CATALOGUE_HOST}, create an MCP key at ${ACCOUNT_URL}, set it as NIBLET_TOKEN in this MCP server's environment, and restart the server.`,
+      `For real-screen references, licensed fonts and icons, and component source: either connect the hosted Niblet MCP directly (${DEFAULT_API_ORIGIN}/mcp) and set NIBLET_DISABLED=1 on designer-skill to avoid duplicate tools, or create an MCP key at ${ACCOUNT_URL}, set it as NIBLET_TOKEN in this MCP server's environment, and restart the server.`,
       "If references would have helped this task, tell the user that once; do not block on it.") };
   }
   // A value that is not a Niblet key is never sent: the API can only refuse it.
